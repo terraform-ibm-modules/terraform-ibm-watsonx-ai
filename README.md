@@ -103,7 +103,19 @@ module "watsonx_ai" {
 
 The watsonx.ai project and the COS storage delegation are now managed with plain HTTP calls to the IBM watsonx platform API. Create, update and delete run as `curl` scripts from `terraform_data` resources, and the project is read back with the `hashicorp/http` data source. You no longer need to configure a `restapi` provider or an IAM token data source in your root module.
 
-`removed` blocks drop the old `restapi_object` entries from state without deleting anything. The scripts look the project up by name and the delegation up by COS instance ID, so existing deployments are picked up on the next apply with no import step.
+`removed` blocks drop the old `restapi_object` entries from state without deleting anything. The project is looked up by name once, on the first apply, and its ID is then recorded in state. The delegation is looked up by COS instance ID. Existing deployments are picked up on the next apply with no import step. After that, renaming the project (`project_name`) renames it in place and keeps the same project ID.
+
+Terraform still needs a configured `restapi` provider to process the `removed` blocks, because the old objects in state belong to that provider. If you drop the provider block from your root module before the state is cleaned up, `terraform plan` fails with `Provider "registry.terraform.io/mastercard/restapi" requires explicit configuration` and `The uri configuration value is required`. Do one of the following before the first plan or apply on the new version:
+
+- Remove the old entries from state. This only edits state and does not call the API or delete anything. Adjust the module address to match your configuration:
+
+  ```shell
+  terraform state rm 'module.watsonx_ai.module.configure_project[0].restapi_object.configure_project'
+  terraform state rm 'module.watsonx_ai.module.configure_project[0].data.restapi_object.get_project'
+  terraform state rm 'module.watsonx_ai.module.storage_delegation[0].restapi_object.storage_delegation'
+  ```
+
+- Or set a dummy `uri` for a single run, which lets the `removed` blocks clean up state: `REST_API_URI=https: terraform apply`. No restapi calls are made. Subsequent runs do not need it.
 
 Two things to note:
 
@@ -135,14 +147,14 @@ You need the following permissions to run this module:
 ### Requirements
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0 |
 | <a name="requirement_ibm"></a> [ibm](#requirement\_ibm) | >=1.70.1, < 3.0.0 |
 
 ### Modules
 
 | Name | Source | Version |
-|------|--------|---------|
+| ---- | ------ | ------- |
 | <a name="module_configure_project"></a> [configure\_project](#module\_configure\_project) | ./modules/configure_project | n/a |
 | <a name="module_configure_user"></a> [configure\_user](#module\_configure\_user) | ./modules/configure_user | n/a |
 | <a name="module_cos_crn_parser"></a> [cos\_crn\_parser](#module\_cos\_crn\_parser) | terraform-ibm-modules/common-utilities/ibm//modules/crn-parser | 1.9.0 |
@@ -152,7 +164,7 @@ You need the following permissions to run this module:
 ### Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [ibm_resource_instance.watsonx_ai_runtime_instance](https://registry.terraform.io/providers/IBM-Cloud/ibm/latest/docs/resources/resource_instance) | resource |
 | [ibm_resource_instance.watsonx_ai_studio_instance](https://registry.terraform.io/providers/IBM-Cloud/ibm/latest/docs/resources/resource_instance) | resource |
 | [ibm_resource_instance.existing_watsonx_ai_runtime_instance](https://registry.terraform.io/providers/IBM-Cloud/ibm/latest/docs/data-sources/resource_instance) | data source |
@@ -161,7 +173,7 @@ You need the following permissions to run this module:
 ### Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_cos_instance_crn"></a> [cos\_instance\_crn](#input\_cos\_instance\_crn) | The CRN of the Object Storage instance. | `string` | n/a | yes |
 | <a name="input_cos_kms_key_crn"></a> [cos\_kms\_key\_crn](#input\_cos\_kms\_key\_crn) | The CRN of a Key Protect key. This key is used to encrypt the Object Storage buckets used by watsonx.ai. | `string` | `null` | no |
 | <a name="input_create_watsonx_ai_project"></a> [create\_watsonx\_ai\_project](#input\_create\_watsonx\_ai\_project) | Whether to create and configure a starter watsonx.ai project. | `bool` | `true` | no |
@@ -186,7 +198,7 @@ You need the following permissions to run this module:
 ### Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_watsonx_ai_project_bucket_name"></a> [watsonx\_ai\_project\_bucket\_name](#output\_watsonx\_ai\_project\_bucket\_name) | The name of the Object Storage bucket created for the watsonx.ai project. |
 | <a name="output_watsonx_ai_project_id"></a> [watsonx\_ai\_project\_id](#output\_watsonx\_ai\_project\_id) | The ID of the watsonx.ai project that is created. |
 | <a name="output_watsonx_ai_project_url"></a> [watsonx\_ai\_project\_url](#output\_watsonx\_ai\_project\_url) | The URL of the watsonx.ai project that is created. |

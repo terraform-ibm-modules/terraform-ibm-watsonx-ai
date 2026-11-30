@@ -48,15 +48,13 @@ locals {
   })
 }
 
-# Creates the project over HTTP (POST) and deletes it on destroy (DELETE).
-# The project is looked up by name, so renaming the project replaces it.
-# The destroy provisioner cannot read provider data sources, so delete_project.sh
-# authenticates with IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key.
+# Creates the project over HTTP (POST) if a project with this name does not exist yet.
+# The name is only used here, to find or create the project. Once the project exists
+# its ID is recorded in terraform_data.project_id, and every later step uses the ID.
 resource "terraform_data" "project" {
   triggers_replace = {
-    project_name = var.project_name
-    region       = var.region
-    script_hash  = filesha256("${path.module}/scripts/create_project.sh")
+    region      = var.region
+    script_hash = filesha256("${path.module}/scripts/create_project.sh")
   }
 
   provisioner "local-exec" {
@@ -70,6 +68,55 @@ resource "terraform_data" "project" {
       project_payload = local.project_payload
     }
   }
+}
+
+# Finds the project by name. This is only used to learn the ID the first time (new
+# deployment, or an upgrade from the restapi provider). After a rename the name no
+# longer matches, so an empty result is not an error.
+data "http" "project_by_name" {
+  depends_on = [terraform_data.project]
+  url        = "${local.dataplatform_api}/v2/projects?name=${urlencode(var.project_name)}&limit=100"
+  method     = "GET"
+  request_headers = {
+    Accept        = "application/json"
+    Authorization = local.sensitive_tokendata
+  }
+
+  retry {
+    attempts     = 3
+    min_delay_ms = 2000
+  }
+
+  lifecycle {
+    postcondition {
+      condition     = self.status_code == 200
+      error_message = "Looking up the watsonx.ai project '${var.project_name}' returned HTTP ${self.status_code}."
+    }
+  }
+}
+
+locals {
+  discovered_project_id = try([for p in jsondecode(data.http.project_by_name.response_body).resources : p.metadata.guid if p.entity.name == var.project_name][0], null)
+}
+
+# Records the project ID in state. The input is set once, when this resource is
+# created, and is never changed afterwards (ignore_changes), so renaming the project
+# does not lose track of it. The ID is also what the destroy provisioner deletes.
+# The destroy provisioner cannot read provider data sources, so delete_project.sh
+# authenticates with IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key.
+resource "terraform_data" "project_id" {
+  input = local.discovered_project_id
+  triggers_replace = {
+    region = var.region
+  }
+
+  lifecycle {
+    ignore_changes = [input]
+    postcondition {
+      condition     = self.input != null
+      error_message = "Could not find the watsonx.ai project '${var.project_name}' to record its ID."
+    }
+  }
 
   provisioner "local-exec" {
     when        = destroy
@@ -78,15 +125,16 @@ resource "terraform_data" "project" {
     environment = {
       BINARIES_PATH = "/tmp"
       region        = self.triggers_replace.region
-      project_name  = self.triggers_replace.project_name
+      project_id    = try(self.input, "")
     }
   }
 }
 
 # Applies the mutable settings over HTTP (PATCH) whenever they change, without
-# replacing the project.
+# replacing the project. The project is addressed by ID, so a changed name is
+# applied as a rename.
 resource "terraform_data" "project_update" {
-  depends_on = [terraform_data.project]
+  depends_on = [terraform_data.project_id]
   triggers_replace = {
     project_name            = var.project_name
     region                  = var.region
@@ -104,7 +152,7 @@ resource "terraform_data" "project_update" {
       BINARIES_PATH = local.binaries_path
       iam_token     = local.sensitive_tokendata
       region        = var.region
-      project_name  = var.project_name
+      project_id    = terraform_data.project_id.input
       project_patch = local.project_patch
     }
   }
@@ -120,14 +168,14 @@ removed {
 }
 
 resource "time_sleep" "wait_5_seconds" {
-  depends_on      = [terraform_data.project, terraform_data.project_update]
+  depends_on      = [terraform_data.project_id, terraform_data.project_update]
   create_duration = "5s"
 }
 
-# Reads the project back over HTTP (GET /v2/projects?name=...).
+# Reads the project back over HTTP by ID (GET /v2/projects?project_ids=...).
 data "http" "project" {
   depends_on = [time_sleep.wait_5_seconds]
-  url        = "${local.dataplatform_api}/v2/projects?name=${urlencode(var.project_name)}&limit=100"
+  url        = "${local.dataplatform_api}/v2/projects?project_ids=${terraform_data.project_id.input}&limit=100"
   method     = "GET"
   request_headers = {
     Accept        = "application/json"
@@ -145,8 +193,8 @@ data "http" "project" {
       error_message = "Reading the watsonx.ai project '${var.project_name}' returned HTTP ${self.status_code}."
     }
     postcondition {
-      condition     = length([for p in try(jsondecode(self.response_body).resources, []) : p if p.entity.name == var.project_name]) == 1
-      error_message = "Expected exactly one watsonx.ai project named '${var.project_name}'."
+      condition     = length([for p in try(jsondecode(self.response_body).resources, []) : p if p.metadata.guid == terraform_data.project_id.input]) == 1
+      error_message = "Expected exactly one watsonx.ai project with ID '${terraform_data.project_id.input}'."
     }
   }
 }
@@ -161,7 +209,7 @@ locals {
     "ca-tor"   = "https://api.ca-tor.dai.cloud.ibm.com"
   }
   dataplatform_api     = local.dataplatform_api_mapping[var.region]
-  watsonx_project_data = [for p in jsondecode(data.http.project.response_body).resources : p if p.entity.name == var.project_name][0]
+  watsonx_project_data = [for p in jsondecode(data.http.project.response_body).resources : p if p.metadata.guid == terraform_data.project_id.input][0]
   watsonx_project_id   = local.watsonx_project_data.metadata.guid
   dataplatform_ui_mapping = {
     "us-south" = "https://dataplatform.cloud.ibm.com",
