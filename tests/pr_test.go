@@ -136,6 +136,7 @@ func setupFullyConfigurableOptions(t *testing.T, prefix string) *testschematic.T
 			"modules/configure_user/*.tf",
 			"modules/configure_user/scripts/*.sh",
 			"modules/storage_delegation/*.tf",
+			"modules/storage_delegation/scripts/*.sh",
 			"*.tf",
 			fullyConfigurableSolutionTerraformDir + "/*.tf",
 		},

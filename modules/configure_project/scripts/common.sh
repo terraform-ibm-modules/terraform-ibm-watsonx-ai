@@ -41,15 +41,16 @@ set_token() {
     fi
 
     local iam_endpoint="${IBMCLOUD_IAM_API_ENDPOINT:-https://iam.cloud.ibm.com}"
+    local grant_type="urn:ibm:params:oauth:grant-type:apikey" # pragma: allowlist secret
     local response
     response="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 \
         -X POST "${iam_endpoint}/identity/token" \
         --header "Content-Type: application/x-www-form-urlencoded" \
         --header "Accept: application/json" \
-        --data-urlencode "grant_type=urn:ibm:params:oauth:grant-type:apikey" \
+        --data-urlencode "grant_type=${grant_type}" \
         --data-urlencode "apikey=${api_key}")"
     token="$(echo "$response" | jq -r '.access_token')"
-    if [ -z "$token" ] || [ "$token" == "null" ]; then
+    if [ -z "$token" ] || [ "$token" == "null" ]; then # pragma: allowlist secret
         echo "Failed to obtain an IAM token from the API key." >&2
         exit 1
     fi

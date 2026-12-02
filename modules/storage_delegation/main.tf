@@ -73,11 +73,14 @@ locals {
 }
 
 # Creates the storage delegation over HTTP (POST) and removes it on destroy (DELETE).
-# The destroy provisioner cannot read provider data sources, so
-# delete_storage_delegation.sh authenticates with IBMCLOUD_API_KEY, IC_API_KEY or
-# TF_VAR_ibmcloud_api_key.
+# The destroy provisioner cannot read provider data sources or variables, only 'self',
+# so the API key is kept in the input. A changed key updates the input in place, which
+# does not run the destroy provisioner. If no key is passed,
+# delete_storage_delegation.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY or
+# TF_VAR_ibmcloud_api_key from the environment.
 resource "terraform_data" "storage_delegation" {
   depends_on = [time_sleep.wait_for_authorization_policy]
+  input      = var.ibmcloud_api_key
   triggers_replace = {
     cos_instance_id = var.cos_instance_guid
     region          = local.region
@@ -101,9 +104,10 @@ resource "terraform_data" "storage_delegation" {
     command     = "${path.module}/scripts/delete_storage_delegation.sh"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH   = "/tmp"
-      region          = self.triggers_replace.region
-      cos_instance_id = self.triggers_replace.cos_instance_id
+      BINARIES_PATH    = "/tmp"
+      IBMCLOUD_API_KEY = self.input != null ? self.input : ""
+      region           = self.triggers_replace.region
+      cos_instance_id  = self.triggers_replace.cos_instance_id
     }
   }
 }

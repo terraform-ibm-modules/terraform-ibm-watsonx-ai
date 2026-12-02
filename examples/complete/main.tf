@@ -61,6 +61,7 @@ module "watsonx_ai" {
   region                    = var.region
   resource_tags             = var.resource_tags
   resource_group_id         = module.resource_group.resource_group_id
+  ibmcloud_api_key          = var.ibmcloud_api_key
   watsonx_ai_studio_plan    = "professional-v1"
   watsonx_ai_runtime_plan   = "v2-professional"
   project_name              = "${var.prefix}-project-complete"

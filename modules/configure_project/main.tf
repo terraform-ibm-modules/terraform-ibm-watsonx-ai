@@ -101,9 +101,7 @@ locals {
 
 # Records the project ID in state. The input is set once, when this resource is
 # created, and is never changed afterwards (ignore_changes), so renaming the project
-# does not lose track of it. The ID is also what the destroy provisioner deletes.
-# The destroy provisioner cannot read provider data sources, so delete_project.sh
-# authenticates with IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key.
+# does not lose track of it.
 resource "terraform_data" "project_id" {
   input = local.discovered_project_id
   triggers_replace = {
@@ -117,15 +115,30 @@ resource "terraform_data" "project_id" {
       error_message = "Could not find the watsonx.ai project '${var.project_name}' to record its ID."
     }
   }
+}
+
+# Deletes the project on destroy. The destroy provisioner cannot read provider data
+# sources or variables, only 'self', so the API key is kept in the input. It is
+# updated in place when the key changes, which does not run the destroy provisioner.
+# If no key is passed, delete_project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
+# or TF_VAR_ibmcloud_api_key from the environment.
+resource "terraform_data" "project_delete" {
+  depends_on = [terraform_data.project_id]
+  input = {
+    ibmcloud_api_key = var.ibmcloud_api_key
+    project_id       = terraform_data.project_id.input
+    region           = var.region
+  }
 
   provisioner "local-exec" {
     when        = destroy
     command     = "${path.module}/scripts/delete_project.sh"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH = "/tmp"
-      region        = self.triggers_replace.region
-      project_id    = try(self.input, "")
+      BINARIES_PATH    = "/tmp"
+      IBMCLOUD_API_KEY = self.input.ibmcloud_api_key != null ? self.input.ibmcloud_api_key : ""
+      region           = self.input.region
+      project_id       = self.input.project_id != null ? self.input.project_id : ""
     }
   }
 }
