@@ -28,6 +28,13 @@ variable "region" {
   type        = string
 }
 
+variable "ibmcloud_api_key" {
+  description = "The IBM Cloud API key that the destroy time script uses to delete the project. If not set, the script reads IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key from the environment."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 variable "mark_as_sensitive" {
   description = "Set to true to allow the watsonx.ai project to be created with 'Mark as sensitive' flag."
   type        = bool

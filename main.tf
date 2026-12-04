@@ -114,6 +114,7 @@ module "storage_delegation" {
   count                         = var.enable_cos_kms_encryption ? 1 : 0
   cos_kms_key_crn               = var.cos_kms_key_crn
   cos_instance_guid             = module.cos_crn_parser.service_instance
+  ibmcloud_api_key              = var.ibmcloud_api_key
   skip_iam_authorization_policy = var.skip_iam_authorization_policy
 }
 
@@ -125,6 +126,7 @@ module "configure_project" {
   project_description            = var.project_description
   project_tags                   = var.project_tags
   mark_as_sensitive              = var.mark_as_sensitive
+  ibmcloud_api_key               = var.ibmcloud_api_key
   watsonx_ai_runtime_guid        = local.watsonx_ai_runtime_guid
   watsonx_ai_runtime_crn         = local.watsonx_ai_runtime_crn
   watsonx_ai_runtime_name        = local.watsonx_ai_runtime_name
