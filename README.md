@@ -57,6 +57,29 @@ IBM `watsonx.ai` provides an enterprise-grade studio of integrated tools for dev
 </ul>
 <!-- END OVERVIEW HOOK -->
 
+## Upgrading from versions that used the restapi provider
+
+The watsonx.ai project and the COS storage delegation are now managed with plain HTTP calls to the IBM watsonx platform API. Create, update and delete run as `curl` scripts from `terraform_data` resources, and the project is read back with the `hashicorp/http` data source. You no longer need to configure a `restapi` provider or an IAM token data source in your root module.
+
+`removed` blocks drop the old `restapi_object` entries from state without deleting anything. The project is looked up by name once, on the first apply, and its ID is then recorded in state. The delegation is looked up by COS instance ID. Existing deployments are picked up on the next apply with no import step. After that, renaming the project (`project_name`) renames it in place and keeps the same project ID.
+
+Terraform still needs a configured `restapi` provider to process the `removed` blocks, because the old objects in state belong to that provider. If you drop the provider block from your root module before the state is cleaned up, `terraform plan` fails with `Provider "registry.terraform.io/mastercard/restapi" requires explicit configuration` and `The uri configuration value is required`. Do one of the following before the first plan or apply on the new version:
+
+- Remove the old entries from state. This only edits state and does not call the API or delete anything. Adjust the module address to match your configuration:
+
+  ```shell
+  terraform state rm 'module.watsonx_ai.module.configure_project[0].restapi_object.configure_project'
+  terraform state rm 'module.watsonx_ai.module.configure_project[0].data.restapi_object.get_project'
+  terraform state rm 'module.watsonx_ai.module.storage_delegation[0].restapi_object.storage_delegation'
+  ```
+
+- Or set a dummy `uri` for a single run, which lets the `removed` blocks clean up state: `REST_API_URI=https: terraform apply`. No restapi calls are made. Subsequent runs do not need it.
+
+Two things to note:
+
+- The scripts need `curl` and `jq` on the machine that runs Terraform. The `configure_user` module installs `jq` under `/tmp` when `install_required_binaries` is enabled.
+- Destroy time provisioners cannot read provider data sources or input variables, so the delete scripts authenticate with an API key. Pass it in the `ibmcloud_api_key` input (it is stored in state, marked sensitive), or set `IBMCLOUD_API_KEY`, `IC_API_KEY` or `TF_VAR_ibmcloud_api_key` in the environment before running `terraform destroy`.
+
 
 <!--
 If this repo contains any reference architectures, uncomment the heading below and link to them.
@@ -98,29 +121,6 @@ module "watsonx_ai" {
 }
 
 ```
-
-### Upgrading from versions that used the restapi provider
-
-The watsonx.ai project and the COS storage delegation are now managed with plain HTTP calls to the IBM watsonx platform API. Create, update and delete run as `curl` scripts from `terraform_data` resources, and the project is read back with the `hashicorp/http` data source. You no longer need to configure a `restapi` provider or an IAM token data source in your root module.
-
-`removed` blocks drop the old `restapi_object` entries from state without deleting anything. The project is looked up by name once, on the first apply, and its ID is then recorded in state. The delegation is looked up by COS instance ID. Existing deployments are picked up on the next apply with no import step. After that, renaming the project (`project_name`) renames it in place and keeps the same project ID.
-
-Terraform still needs a configured `restapi` provider to process the `removed` blocks, because the old objects in state belong to that provider. If you drop the provider block from your root module before the state is cleaned up, `terraform plan` fails with `Provider "registry.terraform.io/mastercard/restapi" requires explicit configuration` and `The uri configuration value is required`. Do one of the following before the first plan or apply on the new version:
-
-- Remove the old entries from state. This only edits state and does not call the API or delete anything. Adjust the module address to match your configuration:
-
-  ```shell
-  terraform state rm 'module.watsonx_ai.module.configure_project[0].restapi_object.configure_project'
-  terraform state rm 'module.watsonx_ai.module.configure_project[0].data.restapi_object.get_project'
-  terraform state rm 'module.watsonx_ai.module.storage_delegation[0].restapi_object.storage_delegation'
-  ```
-
-- Or set a dummy `uri` for a single run, which lets the `removed` blocks clean up state: `REST_API_URI=https: terraform apply`. No restapi calls are made. Subsequent runs do not need it.
-
-Two things to note:
-
-- The scripts need `curl` and `jq` on the machine that runs Terraform. The `configure_user` module installs `jq` under `/tmp` when `install_required_binaries` is enabled.
-- Destroy time provisioners cannot read provider data sources or input variables, so the delete scripts authenticate with an API key. Pass it in the `ibmcloud_api_key` input (it is stored in state, marked sensitive), or set `IBMCLOUD_API_KEY`, `IC_API_KEY` or `TF_VAR_ibmcloud_api_key` in the environment before running `terraform destroy`.
 
 ### Required access policies
 
