@@ -62,7 +62,6 @@ data "ibm_iam_auth_token" "tokendata" {}
 
 locals {
   sensitive_tokendata = sensitive(data.ibm_iam_auth_token.tokendata.iam_access_token)
-  binaries_path       = "/tmp"
 
   delegation_payload = jsonencode({
     cos_instance_id = var.cos_instance_guid
@@ -76,35 +75,33 @@ locals {
 # The destroy provisioner cannot read provider data sources or variables, only 'self',
 # so the API key is kept in the input. A changed key updates the input in place, which
 # does not run the destroy provisioner. If no key is passed,
-# delete_storage_delegation.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY or
+# storage_delegation.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY or
 # TF_VAR_ibmcloud_api_key from the environment.
+# The script hash is deliberately not a trigger here: changing the script must not
+# replace this resource, because replacing it would delete and re-create the delegation.
 resource "terraform_data" "storage_delegation" {
   depends_on = [time_sleep.wait_for_authorization_policy]
   input      = var.ibmcloud_api_key
   triggers_replace = {
     cos_instance_id = var.cos_instance_guid
     region          = local.region
-    script_hash     = filesha256("${path.module}/scripts/create_storage_delegation.sh")
   }
 
   provisioner "local-exec" {
-    command     = "${path.module}/scripts/create_storage_delegation.sh"
+    command     = "${path.module}/scripts/storage_delegation.sh create"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH      = local.binaries_path
       iam_token          = local.sensitive_tokendata
       region             = local.region
-      cos_instance_id    = var.cos_instance_guid
       delegation_payload = local.delegation_payload
     }
   }
 
   provisioner "local-exec" {
     when        = destroy
-    command     = "${path.module}/scripts/delete_storage_delegation.sh"
+    command     = "${path.module}/scripts/storage_delegation.sh delete"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH    = "/tmp"
       IBMCLOUD_API_KEY = self.input != null ? self.input : ""
       region           = self.triggers_replace.region
       cos_instance_id  = self.triggers_replace.cos_instance_id
@@ -123,23 +120,24 @@ removed {
 }
 
 # Applies a changed KMS key over HTTP (PATCH) without removing the delegation.
+# This has to be a separate resource: provisioners only run on create and destroy, so
+# putting kms_key_crn in the triggers of the resource above would delete and re-create
+# the delegation on every key change.
 resource "terraform_data" "storage_delegation_update" {
   depends_on = [terraform_data.storage_delegation]
   triggers_replace = {
     cos_instance_id = var.cos_instance_guid
     region          = local.region
     kms_key_crn     = var.cos_kms_key_crn
-    script_hash     = filesha256("${path.module}/scripts/update_storage_delegation.sh")
+    script_hash     = filesha256("${path.module}/scripts/storage_delegation.sh")
   }
 
   provisioner "local-exec" {
-    command     = "${path.module}/scripts/update_storage_delegation.sh"
+    command     = "${path.module}/scripts/storage_delegation.sh update"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH      = local.binaries_path
       iam_token          = local.sensitive_tokendata
       region             = local.region
-      cos_instance_id    = var.cos_instance_guid
       delegation_payload = local.delegation_payload
     }
   }

@@ -1,12 +1,29 @@
 #!/usr/bin/env bash
-# Shared helpers for the watsonx.ai storage delegation scripts.
-# Source this file, do not run it directly.
+# Manages the watsonx.ai COS storage delegation over the IBM watsonx platform API.
+#
+# Usage: storage_delegation.sh <create|update|delete>
+#   create  Creates the delegation, or patches it when it already exists.
+#   update  Patches the delegation with the current KMS key and scope.
+#   delete  Deletes the delegation. Does nothing when it is not found.
+#
+# Expected environment:
+#   region              always
+#   iam_token           create, update ("Bearer <token>")
+#   delegation_payload  create, update (JSON, includes cos_instance_id)
+#   cos_instance_id     delete only. For create and update it is read from the payload.
+#
+# The delete action runs from a destroy time provisioner, which cannot read provider
+# data sources, so no iam_token is passed. The token is then obtained from an API key in
+# the environment (IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key).
 
 set -o errexit
 set -o nounset
 set -o pipefail
 
-export PATH=$PATH:${BINARIES_PATH:-"/tmp"}
+# jq may have been installed into /tmp by the configure_user module.
+export PATH=$PATH:/tmp
+
+action="${1:-}"
 
 # Map a region to the IBM watsonx platform UI host, which serves the
 # storage delegation API under /api/rest/v1.
@@ -23,15 +40,13 @@ set_storage_delegation_api() {
         ca-tor) host="ca-tor.dai.cloud.ibm.com" ;;
         *) echo "Unknown region: $region" >&2 && exit 1 ;;
     esac
-    # Used by the scripts that source this file.
-    # shellcheck disable=SC2034
     storage_delegation_api="https://${host}/api/rest/v1/storage-delegations"
 }
 
 # Resolve an IAM access token.
 # Uses the token passed in by Terraform (iam_token, "Bearer <token>") when present.
-# Otherwise exchanges an API key from the environment, which is what destroy time
-# provisioners rely on because they cannot read provider data sources.
+# Otherwise exchanges an API key from the environment, which is what the destroy time
+# provisioner relies on.
 # Sets the global variable token.
 set_token() {
     if [ -n "${iam_token:-}" ]; then
@@ -98,11 +113,45 @@ api_call() {
     fi
 }
 
-require_jq() {
-    if ! command -v jq > /dev/null 2>&1; then
-        echo "jq is required but was not found on PATH." >&2
-        exit 1
-    fi
-}
+if ! command -v jq > /dev/null 2>&1; then
+    echo "jq is required but was not found on PATH." >&2
+    exit 1
+fi
 
-require_jq
+# create and update get the COS instance ID from the payload, delete gets it directly.
+if [ -n "${delegation_payload:-}" ]; then
+    cos_instance_id="$(echo "$delegation_payload" | jq -r '.cos_instance_id')"
+fi
+
+# shellcheck disable=SC2154
+set_storage_delegation_api "$region"
+set_token
+
+# shellcheck disable=SC2154
+case "$action" in
+    create)
+        if api_call GET "${storage_delegation_api}/${cos_instance_id}" > /dev/null 2>&1; then
+            echo "Storage delegation for COS instance $cos_instance_id already exists, updating it."
+            api_call PATCH "${storage_delegation_api}/${cos_instance_id}" "$delegation_payload" > /dev/null
+        else
+            api_call POST "$storage_delegation_api" "$delegation_payload" > /dev/null
+            echo "Created storage delegation for COS instance $cos_instance_id."
+        fi
+        ;;
+    update)
+        api_call PATCH "${storage_delegation_api}/${cos_instance_id}" "$delegation_payload" > /dev/null
+        echo "Updated storage delegation for COS instance $cos_instance_id."
+        ;;
+    delete)
+        if ! api_call GET "${storage_delegation_api}/${cos_instance_id}" > /dev/null 2>&1; then
+            echo "Storage delegation for COS instance $cos_instance_id was not found, nothing to delete."
+            exit 0
+        fi
+        api_call DELETE "${storage_delegation_api}/${cos_instance_id}" > /dev/null
+        echo "Deleted storage delegation for COS instance $cos_instance_id."
+        ;;
+    *)
+        echo "Usage: $0 <create|update|delete>" >&2
+        exit 1
+        ;;
+esac

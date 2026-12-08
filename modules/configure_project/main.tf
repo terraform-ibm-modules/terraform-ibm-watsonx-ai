@@ -1,6 +1,4 @@
 locals {
-  binaries_path = "/tmp"
-
   # Body sent on POST /transactional/v2/projects
   project_payload = jsonencode({
     name      = var.project_name
@@ -54,17 +52,15 @@ locals {
 resource "terraform_data" "project" {
   triggers_replace = {
     region      = var.region
-    script_hash = filesha256("${path.module}/scripts/create_project.sh")
+    script_hash = filesha256("${path.module}/scripts/project.sh")
   }
 
   provisioner "local-exec" {
-    command     = "${path.module}/scripts/create_project.sh"
+    command     = "${path.module}/scripts/project.sh create"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH   = local.binaries_path
       iam_token       = local.sensitive_tokendata
       region          = var.region
-      project_name    = var.project_name
       project_payload = local.project_payload
     }
   }
@@ -120,7 +116,7 @@ resource "terraform_data" "project_id" {
 # Deletes the project on destroy. The destroy provisioner cannot read provider data
 # sources or variables, only 'self', so the API key is kept in the input. It is
 # updated in place when the key changes, which does not run the destroy provisioner.
-# If no key is passed, delete_project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
+# If no key is passed, project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
 # or TF_VAR_ibmcloud_api_key from the environment.
 resource "terraform_data" "project_delete" {
   depends_on = [terraform_data.project_id]
@@ -132,10 +128,9 @@ resource "terraform_data" "project_delete" {
 
   provisioner "local-exec" {
     when        = destroy
-    command     = "${path.module}/scripts/delete_project.sh"
+    command     = "${path.module}/scripts/project.sh delete"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH    = "/tmp"
       IBMCLOUD_API_KEY = self.input.ibmcloud_api_key != null ? self.input.ibmcloud_api_key : ""
       region           = self.input.region
       project_id       = self.input.project_id != null ? self.input.project_id : ""
@@ -155,14 +150,13 @@ resource "terraform_data" "project_update" {
     watsonx_ai_runtime_name = var.watsonx_ai_runtime_name
     watsonx_ai_runtime_guid = var.watsonx_ai_runtime_guid
     watsonx_ai_runtime_crn  = var.watsonx_ai_runtime_crn
-    script_hash             = filesha256("${path.module}/scripts/update_project.sh")
+    script_hash             = filesha256("${path.module}/scripts/project.sh")
   }
 
   provisioner "local-exec" {
-    command     = "${path.module}/scripts/update_project.sh"
+    command     = "${path.module}/scripts/project.sh update"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      BINARIES_PATH = local.binaries_path
       iam_token     = local.sensitive_tokendata
       region        = var.region
       project_id    = terraform_data.project_id.input

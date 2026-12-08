@@ -1,12 +1,31 @@
 #!/usr/bin/env bash
-# Shared helpers for the watsonx.ai project scripts.
-# Source this file, do not run it directly.
+# Manages the watsonx.ai project over the IBM watsonx platform API.
+#
+# Usage: project.sh <create|update|delete>
+#   create  Creates the project, unless a project with the same name already exists.
+#   update  Patches the project with the current name, description and compute settings.
+#           The project is addressed by ID, so a changed name is applied as a rename.
+#   delete  Deletes the project with the given ID. Does nothing when no ID is recorded.
+#
+# Expected environment:
+#   region           always
+#   iam_token        create, update ("Bearer <token>")
+#   project_payload  create (JSON, includes the project name)
+#   project_id       update, delete
+#   project_patch    update (JSON)
+#
+# The delete action runs from a destroy time provisioner, which cannot read provider
+# data sources, so no iam_token is passed. The token is then obtained from an API key in
+# the environment (IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key).
 
 set -o errexit
 set -o nounset
 set -o pipefail
 
-export PATH=$PATH:${BINARIES_PATH:-"/tmp"}
+# jq may have been installed into /tmp by the configure_user module.
+export PATH=$PATH:/tmp
+
+action="${1:-}"
 
 # Map a region to the IBM watsonx platform API host.
 # Sets the global variable dataplatform_api.
@@ -25,8 +44,8 @@ set_dataplatform_api() {
 
 # Resolve an IAM access token.
 # Uses the token passed in by Terraform (iam_token, "Bearer <token>") when present.
-# Otherwise exchanges an API key from the environment, which is what destroy time
-# provisioners rely on because they cannot read provider data sources.
+# Otherwise exchanges an API key from the environment, which is what the destroy time
+# provisioner relies on.
 # Sets the global variable token.
 set_token() {
     if [ -n "${iam_token:-}" ]; then
@@ -104,11 +123,48 @@ find_project_id() {
         head -n 1
 }
 
-require_jq() {
-    if ! command -v jq > /dev/null 2>&1; then
-        echo "jq is required but was not found on PATH." >&2
-        exit 1
-    fi
-}
+if ! command -v jq > /dev/null 2>&1; then
+    echo "jq is required but was not found on PATH." >&2
+    exit 1
+fi
 
-require_jq
+case "$action" in
+    create | update | delete) ;;
+    *)
+        echo "Usage: $0 <create|update|delete>" >&2
+        exit 1
+        ;;
+esac
+
+# shellcheck disable=SC2154
+if [ "$action" == "delete" ] && [ -z "${project_id:-}" ]; then
+    echo "No project ID recorded, nothing to delete."
+    exit 0
+fi
+
+# shellcheck disable=SC2154
+set_dataplatform_api "$region"
+set_token
+
+# shellcheck disable=SC2154
+case "$action" in
+    create)
+        # The project name is read from the payload.
+        project_name="$(echo "$project_payload" | jq -r '.name')"
+        existing_id="$(find_project_id "$project_name")"
+        if [ -n "$existing_id" ]; then
+            echo "Project '$project_name' already exists with ID $existing_id, skipping create."
+            exit 0
+        fi
+        response="$(api_call POST "${dataplatform_api}/transactional/v2/projects?verify_unique_name=true" "$project_payload")"
+        echo "Created project '$project_name': $(echo "$response" | jq -r '.location // .')"
+        ;;
+    update)
+        api_call PATCH "${dataplatform_api}/v2/projects/${project_id}" "$project_patch" > /dev/null
+        echo "Updated project ${project_id}."
+        ;;
+    delete)
+        api_call DELETE "${dataplatform_api}/transactional/v2/projects/${project_id}" > /dev/null
+        echo "Deleted project ${project_id}."
+        ;;
+esac
