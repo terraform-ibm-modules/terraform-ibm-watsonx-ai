@@ -13,15 +13,10 @@
 #   project_payload  create (JSON, includes the project name)
 #   project_id       update, delete
 #   project_patch    update (JSON)
-#   stored_api_key   delete, optional. The API key kept in state from the first apply.
 #
 # The delete action runs from a destroy time provisioner, which cannot read provider
-# data sources, so no iam_token is passed. The token is then obtained from an API key.
-# The keys are tried in this order, and the first one that yields a token is used:
-#   1. stored_api_key
-#   2. IBMCLOUD_API_KEY, 3. IC_API_KEY, 4. TF_VAR_ibmcloud_api_key
-# The stored key never refreshes after the first apply, so the environment variables let
-# a user recover a destroy after that key has been rotated or revoked.
+# data sources, so no iam_token is passed. The token is then obtained from an API key in
+# the environment (IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key).
 
 set -o errexit
 set -o nounset
@@ -47,29 +42,9 @@ set_dataplatform_api() {
     esac
 }
 
-# Exchange one API key for an IAM access token.
-# Sets the global variable token and returns 0, or returns 1 when the key is rejected.
-# Usage: exchange_api_key <api key>
-exchange_api_key() {
-    local api_key="$1"
-    local iam_endpoint="${IBMCLOUD_IAM_API_ENDPOINT:-https://iam.cloud.ibm.com}"
-    local grant_type="urn:ibm:params:oauth:grant-type:apikey" # pragma: allowlist secret
-    local response
-    if ! response="$(curl --silent --fail --retry 3 --retry-delay 2 \
-        -X POST "${iam_endpoint}/identity/token" \
-        --header "Content-Type: application/x-www-form-urlencoded" \
-        --header "Accept: application/json" \
-        --data-urlencode "grant_type=${grant_type}" \
-        --data-urlencode "apikey=${api_key}")"; then # pragma: allowlist secret
-        return 1
-    fi
-    token="$(echo "$response" | jq -r '.access_token')"
-    [ -n "$token" ] && [ "$token" != "null" ] # pragma: allowlist secret
-}
-
 # Resolve an IAM access token.
 # Uses the token passed in by Terraform (iam_token, "Bearer <token>") when present.
-# Otherwise tries each API key candidate in turn, which is what the destroy time
+# Otherwise exchanges an API key from the environment, which is what the destroy time
 # provisioner relies on.
 # Sets the global variable token.
 set_token() {
@@ -78,26 +53,26 @@ set_token() {
         return
     fi
 
-    local candidates=("${stored_api_key:-}" "${IBMCLOUD_API_KEY:-}" "${IC_API_KEY:-}" "${TF_VAR_ibmcloud_api_key:-}") # pragma: allowlist secret
-    local tried=" " api_key
-    for api_key in "${candidates[@]}"; do
-        # Skip empty values and keys that were already tried.
-        if [ -z "$api_key" ] || [[ "$tried" == *" $api_key "* ]]; then
-            continue
-        fi
-        tried="$tried$api_key "
-        if exchange_api_key "$api_key"; then
-            return
-        fi
-        echo "An API key was rejected by IAM, trying the next one if there is one." >&2
-    done
-
-    if [ "$tried" == " " ]; then
-        echo "No IAM token was passed in, and no API key was stored or set in IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key." >&2
-    else
-        echo "Failed to obtain an IAM token. Every available API key was rejected. Set IBMCLOUD_API_KEY to a valid key and retry." >&2
+    local api_key="${IBMCLOUD_API_KEY:-${IC_API_KEY:-${TF_VAR_ibmcloud_api_key:-}}}"
+    if [ -z "$api_key" ]; then
+        echo "No IAM token was passed in and none of IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key is set." >&2
+        exit 1
     fi
-    exit 1
+
+    local iam_endpoint="${IBMCLOUD_IAM_API_ENDPOINT:-https://iam.cloud.ibm.com}"
+    local grant_type="urn:ibm:params:oauth:grant-type:apikey" # pragma: allowlist secret
+    local response
+    response="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 \
+        -X POST "${iam_endpoint}/identity/token" \
+        --header "Content-Type: application/x-www-form-urlencoded" \
+        --header "Accept: application/json" \
+        --data-urlencode "grant_type=${grant_type}" \
+        --data-urlencode "apikey=${api_key}")"
+    token="$(echo "$response" | jq -r '.access_token')"
+    if [ -z "$token" ] || [ "$token" == "null" ]; then # pragma: allowlist secret
+        echo "Failed to obtain an IAM token from the API key." >&2
+        exit 1
+    fi
 }
 
 # Perform an HTTP call against the platform API.

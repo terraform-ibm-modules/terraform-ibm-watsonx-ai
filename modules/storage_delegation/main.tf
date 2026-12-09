@@ -73,18 +73,25 @@ locals {
 
 # Creates the storage delegation over HTTP (POST) and removes it on destroy (DELETE).
 # The destroy provisioner cannot read provider data sources or variables, only 'self',
-# so the API key is kept in the input. A changed key updates the input in place, which
-# does not run the destroy provisioner. If no key is passed,
-# storage_delegation.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY or
-# TF_VAR_ibmcloud_api_key from the environment.
+# so the API key is kept in triggers_replace. It is not kept in the input, because the
+# input is mirrored to the output attribute, which would print the key in clear text.
+# If no key is passed, storage_delegation.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
+# or TF_VAR_ibmcloud_api_key from the environment.
 # The script hash is deliberately not a trigger here: changing the script must not
 # replace this resource, because replacing it would delete and re-create the delegation.
+# create_before_destroy makes a changed key create the new resource first. Terraform then
+# removes the old (deposed) object without running its destroy provisioner, so a key
+# change does not delete the delegation. The provisioner runs on terraform destroy.
 resource "terraform_data" "storage_delegation" {
   depends_on = [time_sleep.wait_for_authorization_policy]
-  input      = var.ibmcloud_api_key
   triggers_replace = {
     cos_instance_id = var.cos_instance_guid
     region          = local.region
+    api_key         = var.ibmcloud_api_key
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 
   provisioner "local-exec" {
@@ -102,7 +109,7 @@ resource "terraform_data" "storage_delegation" {
     command     = "${path.module}/scripts/storage_delegation.sh delete"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      IBMCLOUD_API_KEY = self.input != null ? self.input : ""
+      IBMCLOUD_API_KEY = self.triggers_replace.api_key != null ? self.triggers_replace.api_key : ""
       region           = self.triggers_replace.region
       cos_instance_id  = self.triggers_replace.cos_instance_id
     }

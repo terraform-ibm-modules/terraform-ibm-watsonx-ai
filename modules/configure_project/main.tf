@@ -117,10 +117,11 @@ resource "terraform_data" "project_id" {
 # sources or variables, only 'self', so the API key is kept in the resource.
 # The key is in triggers_replace and not in input, because input is mirrored to the
 # output attribute, which would print the previous key in clear text in the plan.
-# ignore_changes keeps a key rotation from replacing this resource, because replacing
-# it runs the destroy provisioner and would delete the project. The stored key is
-# therefore the one from the first apply. If it is no longer valid at destroy time,
-# project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key.
+# create_before_destroy makes a changed key create the new resource first. Terraform then
+# removes the old (deposed) object without running its destroy provisioner, so a key
+# change does not delete the project. The provisioner runs on terraform destroy, with the
+# latest key. If no key is passed, project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
+# or TF_VAR_ibmcloud_api_key from the environment.
 resource "terraform_data" "project_delete" {
   depends_on = [terraform_data.project_id]
   input = {
@@ -132,7 +133,7 @@ resource "terraform_data" "project_delete" {
   }
 
   lifecycle {
-    ignore_changes = [triggers_replace]
+    create_before_destroy = true
   }
 
   provisioner "local-exec" {
@@ -140,9 +141,9 @@ resource "terraform_data" "project_delete" {
     command     = "${path.module}/scripts/project.sh delete"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      stored_api_key = self.triggers_replace.api_key != null ? self.triggers_replace.api_key : ""
-      region         = self.input.region
-      project_id     = self.input.project_id != null ? self.input.project_id : ""
+      IBMCLOUD_API_KEY = self.triggers_replace.api_key != null ? self.triggers_replace.api_key : ""
+      region           = self.input.region
+      project_id       = self.input.project_id != null ? self.input.project_id : ""
     }
   }
 }
