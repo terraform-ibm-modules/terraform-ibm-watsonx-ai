@@ -165,15 +165,6 @@ resource "terraform_data" "project_update" {
   }
 }
 
-# Drop the old restapi object from state without calling its destroy, so the
-# project is not deleted. create_project.sh finds the existing project by name.
-removed {
-  from = restapi_object.configure_project
-  lifecycle {
-    destroy = false
-  }
-}
-
 resource "time_sleep" "wait_5_seconds" {
   depends_on      = [terraform_data.project_id, terraform_data.project_update]
   create_duration = "5s"

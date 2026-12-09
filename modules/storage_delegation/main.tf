@@ -109,16 +109,6 @@ resource "terraform_data" "storage_delegation" {
   }
 }
 
-# Drop the old restapi object from state without calling its destroy, so the
-# delegation is not removed. create_storage_delegation.sh finds the existing
-# delegation by COS instance ID and patches it.
-removed {
-  from = restapi_object.storage_delegation
-  lifecycle {
-    destroy = false
-  }
-}
-
 # Applies a changed KMS key over HTTP (PATCH) without removing the delegation.
 # This has to be a separate resource: provisioners only run on create and destroy, so
 # putting kms_key_crn in the triggers of the resource above would delete and re-create
