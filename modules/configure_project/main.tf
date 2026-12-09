@@ -114,16 +114,25 @@ resource "terraform_data" "project_id" {
 }
 
 # Deletes the project on destroy. The destroy provisioner cannot read provider data
-# sources or variables, only 'self', so the API key is kept in the input. It is
-# updated in place when the key changes, which does not run the destroy provisioner.
-# If no key is passed, project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
-# or TF_VAR_ibmcloud_api_key from the environment.
+# sources or variables, only 'self', so the API key is kept in the resource.
+# The key is in triggers_replace and not in input, because input is mirrored to the
+# output attribute, which would print the previous key in clear text in the plan.
+# ignore_changes keeps a key rotation from replacing this resource, because replacing
+# it runs the destroy provisioner and would delete the project. The stored key is
+# therefore the one from the first apply. If it is no longer valid at destroy time,
+# project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key.
 resource "terraform_data" "project_delete" {
   depends_on = [terraform_data.project_id]
   input = {
-    ibmcloud_api_key = var.ibmcloud_api_key
-    project_id       = terraform_data.project_id.input
-    region           = var.region
+    project_id = terraform_data.project_id.input
+    region     = var.region
+  }
+  triggers_replace = {
+    api_key = var.ibmcloud_api_key
+  }
+
+  lifecycle {
+    ignore_changes = [triggers_replace]
   }
 
   provisioner "local-exec" {
@@ -131,9 +140,9 @@ resource "terraform_data" "project_delete" {
     command     = "${path.module}/scripts/project.sh delete"
     interpreter = ["/bin/bash", "-c"]
     environment = {
-      IBMCLOUD_API_KEY = self.input.ibmcloud_api_key != null ? self.input.ibmcloud_api_key : ""
-      region           = self.input.region
-      project_id       = self.input.project_id != null ? self.input.project_id : ""
+      stored_api_key = self.triggers_replace.api_key != null ? self.triggers_replace.api_key : ""
+      region         = self.input.region
+      project_id     = self.input.project_id != null ? self.input.project_id : ""
     }
   }
 }

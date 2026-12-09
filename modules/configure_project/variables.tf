@@ -29,7 +29,7 @@ variable "region" {
 }
 
 variable "ibmcloud_api_key" {
-  description = "The IBM Cloud API key that the destroy time script uses to delete the project. If not set, the script reads IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key from the environment."
+  description = "The IBM Cloud API key that the destroy time script uses to delete the project. The key from the first apply is kept and is not updated when this value changes later. If it has been revoked by the time of the destroy, or if this is not set, the script uses IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key from the environment."
   type        = string
   default     = null
   sensitive   = true
