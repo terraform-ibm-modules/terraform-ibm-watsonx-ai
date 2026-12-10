@@ -79,6 +79,7 @@ set_token() {
 # Perform an HTTP call against the platform API.
 # Usage: api_call <METHOD> <URL> [JSON body]
 # Prints the response body on stdout and fails on a non 2xx status code.
+# Sets the global variable http_status.
 api_call() {
     local method="$1"
     local url="$2"
@@ -103,14 +104,17 @@ api_call() {
             --header "Authorization: Bearer $token")"
     fi
 
-    cat "$tmp"
-    rm -f "$tmp"
-
+    http_status="$status"
     if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
         echo "" >&2
         echo "$method $url returned HTTP $status" >&2
+        cat "$tmp" >&2
+        rm -f "$tmp"
         return 1
     fi
+
+    cat "$tmp"
+    rm -f "$tmp"
 }
 
 if ! command -v jq > /dev/null 2>&1; then
@@ -134,7 +138,19 @@ case "$action" in
             echo "Storage delegation for COS instance $cos_instance_id already exists, updating it."
             api_call PATCH "${storage_delegation_api}/${cos_instance_id}" "$delegation_payload" > /dev/null
         else
-            api_call POST "$storage_delegation_api" "$delegation_payload" > /dev/null
+            # The COS instance, the KMS key or the authorization policy between them may not
+            # have propagated yet, which the API reports as HTTP 404. Retry on 404 only.
+            max_attempts=10
+            retry_delay=10
+            attempt=1
+            until api_call POST "$storage_delegation_api" "$delegation_payload" > /dev/null; do
+                if [ "$http_status" != "404" ] || [ "$attempt" -ge "$max_attempts" ]; then
+                    exit 1
+                fi
+                echo "Got HTTP 404, retrying in ${retry_delay}s (attempt ${attempt}/${max_attempts})." >&2
+                sleep "$retry_delay"
+                attempt=$((attempt + 1))
+            done
             echo "Created storage delegation for COS instance $cos_instance_id."
         fi
         ;;
