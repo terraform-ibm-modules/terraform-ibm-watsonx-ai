@@ -120,8 +120,8 @@ resource "terraform_data" "project_id" {
 # create_before_destroy makes a changed key create the new resource first. Terraform then
 # removes the old (deposed) object without running its destroy provisioner, so a key
 # change does not delete the project. The provisioner runs on terraform destroy, with the
-# latest key. If no key is passed, project.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
-# or TF_VAR_ibmcloud_api_key from the environment.
+# latest key. IBMCLOUD_API_KEY is only set for the script when a key is passed, otherwise
+# project.sh uses the IBMCLOUD_API_KEY already exported in the environment.
 resource "terraform_data" "project_delete" {
   depends_on = [terraform_data.project_id]
   input = {
@@ -140,11 +140,13 @@ resource "terraform_data" "project_delete" {
     when        = destroy
     command     = "${path.module}/scripts/project.sh delete"
     interpreter = ["/bin/bash", "-c"]
-    environment = {
-      IBMCLOUD_API_KEY = self.triggers_replace.api_key != null ? self.triggers_replace.api_key : ""
-      region           = self.input.region
-      project_id       = self.input.project_id != null ? self.input.project_id : ""
-    }
+    environment = merge(
+      {
+        region     = self.input.region
+        project_id = self.input.project_id != null ? self.input.project_id : ""
+      },
+      self.triggers_replace.api_key != null ? { IBMCLOUD_API_KEY = self.triggers_replace.api_key } : {}
+    )
   }
 }
 

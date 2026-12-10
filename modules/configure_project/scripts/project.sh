@@ -16,7 +16,7 @@
 #
 # The delete action runs from a destroy time provisioner, which cannot read provider
 # data sources, so no iam_token is passed. The token is then obtained from an API key in
-# the environment (IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key).
+# the environment (IBMCLOUD_API_KEY).
 
 set -o errexit
 set -o nounset
@@ -53,9 +53,9 @@ set_token() {
         return
     fi
 
-    local api_key="${IBMCLOUD_API_KEY:-${IC_API_KEY:-${TF_VAR_ibmcloud_api_key:-}}}"
+    local api_key="${IBMCLOUD_API_KEY:-}" # pragma: allowlist secret
     if [ -z "$api_key" ]; then
-        echo "No IAM token was passed in and none of IBMCLOUD_API_KEY, IC_API_KEY or TF_VAR_ibmcloud_api_key is set." >&2
+        echo "No IAM token was passed in and IBMCLOUD_API_KEY is not set." >&2
         exit 1
     fi
 

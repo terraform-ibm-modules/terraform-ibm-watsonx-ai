@@ -75,8 +75,8 @@ locals {
 # The destroy provisioner cannot read provider data sources or variables, only 'self',
 # so the API key is kept in triggers_replace. It is not kept in the input, because the
 # input is mirrored to the output attribute, which would print the key in clear text.
-# If no key is passed, storage_delegation.sh falls back to IBMCLOUD_API_KEY, IC_API_KEY
-# or TF_VAR_ibmcloud_api_key from the environment.
+# IBMCLOUD_API_KEY is only set for the script when a key is passed, otherwise
+# storage_delegation.sh uses the IBMCLOUD_API_KEY already exported in the environment.
 # The script hash is deliberately not a trigger here: changing the script must not
 # replace this resource, because replacing it would delete and re-create the delegation.
 # create_before_destroy makes a changed key create the new resource first. Terraform then
@@ -108,11 +108,13 @@ resource "terraform_data" "storage_delegation" {
     when        = destroy
     command     = "${path.module}/scripts/storage_delegation.sh delete"
     interpreter = ["/bin/bash", "-c"]
-    environment = {
-      IBMCLOUD_API_KEY = self.triggers_replace.api_key != null ? self.triggers_replace.api_key : ""
-      region           = self.triggers_replace.region
-      cos_instance_id  = self.triggers_replace.cos_instance_id
-    }
+    environment = merge(
+      {
+        region          = self.triggers_replace.region
+        cos_instance_id = self.triggers_replace.cos_instance_id
+      },
+      self.triggers_replace.api_key != null ? { IBMCLOUD_API_KEY = self.triggers_replace.api_key } : {}
+    )
   }
 }
 
