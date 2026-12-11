@@ -81,9 +81,6 @@ locals {
   create_cross_account_cos_kms_auth_policy = (local.create_cos_kms_iam_auth_policy && (var.ibmcloud_kms_api_key != null || (local.kms_account_id != null && local.cos_account_id != null && local.kms_account_id != local.cos_account_id)))
 }
 
-data "ibm_iam_auth_token" "restapi" {
-}
-
 module "watsonx_ai" {
   source            = "../.."
   region            = var.region
@@ -108,6 +105,7 @@ module "watsonx_ai" {
   enable_cos_kms_encryption     = var.enable_cos_kms_encryption
   cos_instance_crn              = var.existing_cos_instance_crn
   cos_kms_key_crn               = local.cos_kms_key_crn
+  ibmcloud_api_key              = var.ibmcloud_api_key
   skip_iam_authorization_policy = local.create_cross_account_cos_kms_auth_policy || !local.create_cos_kms_iam_auth_policy
 }
 

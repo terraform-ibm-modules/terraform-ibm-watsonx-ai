@@ -56,15 +56,12 @@ module "key_protect_all_inclusive" {
 # Create watsonx.ai project with KMS encryption
 ########################################################################################################################
 
-data "ibm_iam_auth_token" "restapi" {
-}
-
-
 module "watsonx_ai" {
   source                    = "../.."
   region                    = var.region
   resource_tags             = var.resource_tags
   resource_group_id         = module.resource_group.resource_group_id
+  ibmcloud_api_key          = var.ibmcloud_api_key
   watsonx_ai_studio_plan    = "professional-v1"
   watsonx_ai_runtime_plan   = "v2-professional"
   project_name              = "${var.prefix}-project-complete"

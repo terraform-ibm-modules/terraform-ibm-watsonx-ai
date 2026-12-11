@@ -6,15 +6,6 @@ module "kms_key_crn_parser" {
 
 locals {
   region = module.kms_key_crn_parser.region
-  dataplatform_ui_mapping = {
-    "us-south" = "dataplatform.cloud.ibm.com",
-    "eu-gb"    = "eu-gb.dataplatform.cloud.ibm.com",
-    "eu-de"    = "eu-de.dataplatform.cloud.ibm.com",
-    "jp-tok"   = "jp-tok.dataplatform.cloud.ibm.com",
-    "au-syd"   = "au-syd.dai.cloud.ibm.com",
-    "ca-tor"   = "ca-tor.dai.cloud.ibm.com"
-  }
-  dataplatform_ui = local.dataplatform_ui_mapping[local.region]
 
   kms_service                 = module.kms_key_crn_parser.service_name
   kms_account_id              = module.kms_key_crn_parser.account_id
@@ -62,39 +53,77 @@ resource "ibm_iam_authorization_policy" "cos_s2s_keyprotect" {
 resource "time_sleep" "wait_for_authorization_policy" {
   depends_on = [ibm_iam_authorization_policy.cos_s2s_keyprotect]
   # workaround for https://github.com/IBM-Cloud/terraform-provider-ibm/issues/4478
-  create_duration = "30s"
+  create_duration = "60s"
   # workaround for https://github.com/terraform-ibm-modules/terraform-ibm-cos/issues/672
   destroy_duration = "30s"
 }
 
-resource "restapi_object" "storage_delegation" {
-  depends_on                = [time_sleep.wait_for_authorization_policy]
-  path                      = "//${local.dataplatform_ui}/api/rest/v1/storage-delegations"
-  read_path                 = "//${local.dataplatform_ui}/api/rest/v1/storage-delegations/{id}"
-  read_method               = "GET"
-  create_path               = "//${local.dataplatform_ui}/api/rest/v1/storage-delegations"
-  create_method             = "POST"
-  update_method             = "PATCH"
-  update_path               = "//${local.dataplatform_ui}/api/rest/v1/storage-delegations/{id}"
-  update_data               = <<-EOT
-                  {
-                    "cos_instance_id": "${var.cos_instance_guid}",
-                    "kms_key_crn": "${var.cos_kms_key_crn}",
-                    "catalogs": true,
-                    "projects": true
-                  }
-                  EOT
-  id_attribute              = var.cos_instance_guid
-  object_id                 = var.cos_instance_guid
-  ignore_all_server_changes = true
-  destroy_method            = "DELETE"
-  destroy_path              = "//${local.dataplatform_ui}/api/rest/v1/storage-delegations/{id}"
-  data                      = <<-EOT
-                  {
-                    "cos_instance_id": "${var.cos_instance_guid}",
-                    "kms_key_crn": "${var.cos_kms_key_crn}",
-                    "catalogs": true,
-                    "projects": true
-                  }
-                  EOT
+data "ibm_iam_auth_token" "tokendata" {}
+
+locals {
+  sensitive_tokendata = sensitive(data.ibm_iam_auth_token.tokendata.iam_access_token)
+
+  delegation_payload = jsonencode({
+    cos_instance_id = var.cos_instance_guid
+    kms_key_crn     = var.cos_kms_key_crn
+    catalogs        = true
+    projects        = true
+  })
+}
+
+# Creates the delegation (POST) and deletes it on destroy (DELETE).
+# The API key is kept in triggers_replace because destroy provisioners can only read 'self'.
+resource "terraform_data" "storage_delegation" {
+  depends_on = [time_sleep.wait_for_authorization_policy]
+  triggers_replace = {
+    cos_instance_id = var.cos_instance_guid
+    region          = local.region
+    api_key         = var.ibmcloud_api_key
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+
+  provisioner "local-exec" {
+    command     = "${path.module}/scripts/storage_delegation.sh create"
+    interpreter = ["/bin/bash", "-c"]
+    environment = {
+      iam_token          = local.sensitive_tokendata
+      region             = local.region
+      delegation_payload = local.delegation_payload
+    }
+  }
+
+  provisioner "local-exec" {
+    when        = destroy
+    command     = "${path.module}/scripts/storage_delegation.sh delete"
+    interpreter = ["/bin/bash", "-c"]
+    environment = {
+      region           = self.triggers_replace.region
+      cos_instance_id  = self.triggers_replace.cos_instance_id
+      IBMCLOUD_API_KEY = self.triggers_replace.api_key
+    }
+  }
+}
+
+# Applies a changed KMS key (PATCH) without re-creating the delegation.
+resource "terraform_data" "storage_delegation_update" {
+  depends_on = [terraform_data.storage_delegation]
+  triggers_replace = {
+    cos_instance_id = var.cos_instance_guid
+    region          = local.region
+    kms_key_crn     = var.cos_kms_key_crn
+    script_hash     = filesha256("${path.module}/scripts/storage_delegation.sh")
+  }
+
+  provisioner "local-exec" {
+    command     = "${path.module}/scripts/storage_delegation.sh update"
+    interpreter = ["/bin/bash", "-c"]
+    environment = {
+      iam_token          = local.sensitive_tokendata
+      region             = local.region
+      delegation_payload = local.delegation_payload
+    }
+  }
 }

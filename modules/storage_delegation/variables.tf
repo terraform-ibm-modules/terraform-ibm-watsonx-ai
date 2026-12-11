@@ -18,6 +18,12 @@ variable "cos_kms_key_crn" {
   default     = null
 }
 
+variable "ibmcloud_api_key" {
+  type        = string
+  description = "The IBM Cloud API key that the destroy time script uses to delete the storage delegation."
+  sensitive   = true
+}
+
 variable "skip_iam_authorization_policy" {
   type        = bool
   description = "Whether to create an IAM authorization policy that permits the Object Storage instance to read the encryption key from the KMS instance. An authorization policy must exist before an encrypted bucket can be created. Set to `true` to avoid creating the policy."
