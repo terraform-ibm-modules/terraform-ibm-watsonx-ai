@@ -20,7 +20,7 @@ variable "cos_kms_key_crn" {
 
 variable "ibmcloud_api_key" {
   type        = string
-  description = "The IBM Cloud API key that the destroy time script uses to delete the storage delegation. The key is stored in the Terraform state, and a changed key is stored without deleting the delegation."
+  description = "The IBM Cloud API key that the destroy time script uses to delete the storage delegation."
   sensitive   = true
 }
 
