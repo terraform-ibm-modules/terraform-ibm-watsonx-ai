@@ -71,17 +71,8 @@ locals {
   })
 }
 
-# Creates the storage delegation over HTTP (POST) and removes it on destroy (DELETE).
-# The destroy provisioner cannot read provider data sources or variables, only 'self',
-# so the API key is kept in triggers_replace. It is not kept in the input, because the
-# input is mirrored to the output attribute, which would print the key in clear text.
-# IBMCLOUD_API_KEY is only set for the script when a key is passed, otherwise
-# storage_delegation.sh uses the IBMCLOUD_API_KEY already exported in the environment.
-# The script hash is deliberately not a trigger here: changing the script must not
-# replace this resource, because replacing it would delete and re-create the delegation.
-# create_before_destroy makes a changed key create the new resource first. Terraform then
-# removes the old (deposed) object without running its destroy provisioner, so a key
-# change does not delete the delegation. The provisioner runs on terraform destroy.
+# Creates the delegation (POST) and deletes it on destroy (DELETE).
+# The API key is kept in triggers_replace because destroy provisioners can only read 'self'.
 resource "terraform_data" "storage_delegation" {
   depends_on = [time_sleep.wait_for_authorization_policy]
   triggers_replace = {
@@ -108,20 +99,15 @@ resource "terraform_data" "storage_delegation" {
     when        = destroy
     command     = "${path.module}/scripts/storage_delegation.sh delete"
     interpreter = ["/bin/bash", "-c"]
-    environment = merge(
-      {
-        region          = self.triggers_replace.region
-        cos_instance_id = self.triggers_replace.cos_instance_id
-      },
-      self.triggers_replace.api_key != null ? { IBMCLOUD_API_KEY = self.triggers_replace.api_key } : {}
-    )
+    environment = {
+      region           = self.triggers_replace.region
+      cos_instance_id  = self.triggers_replace.cos_instance_id
+      IBMCLOUD_API_KEY = self.triggers_replace.api_key
+    }
   }
 }
 
-# Applies a changed KMS key over HTTP (PATCH) without removing the delegation.
-# This has to be a separate resource: provisioners only run on create and destroy, so
-# putting kms_key_crn in the triggers of the resource above would delete and re-create
-# the delegation on every key change.
+# Applies a changed KMS key (PATCH) without re-creating the delegation.
 resource "terraform_data" "storage_delegation_update" {
   depends_on = [terraform_data.storage_delegation]
   triggers_replace = {

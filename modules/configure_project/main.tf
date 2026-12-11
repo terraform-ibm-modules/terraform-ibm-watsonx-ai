@@ -46,9 +46,7 @@ locals {
   })
 }
 
-# Creates the project over HTTP (POST) if a project with this name does not exist yet.
-# The name is only used here, to find or create the project. Once the project exists
-# its ID is recorded in terraform_data.project_id, and every later step uses the ID.
+# Creates the project (POST) if no project with this name exists yet.
 resource "terraform_data" "project" {
   triggers_replace = {
     region      = var.region
@@ -66,9 +64,7 @@ resource "terraform_data" "project" {
   }
 }
 
-# Finds the project by name. This is only used to learn the ID the first time (new
-# deployment, or an upgrade from the restapi provider). After a rename the name no
-# longer matches, so an empty result is not an error.
+# Finds the project by name to learn its ID. An empty result is not an error.
 data "http" "project_by_name" {
   depends_on = [terraform_data.project]
   url        = "${local.dataplatform_api}/v2/projects?name=${urlencode(var.project_name)}&limit=100"
@@ -95,9 +91,7 @@ locals {
   discovered_project_id = try([for p in jsondecode(data.http.project_by_name.response_body).resources : p.metadata.guid if p.entity.name == var.project_name][0], null)
 }
 
-# Records the project ID in state. The input is set once, when this resource is
-# created, and is never changed afterwards (ignore_changes), so renaming the project
-# does not lose track of it.
+# Records the project ID once so that a rename does not lose track of the project.
 resource "terraform_data" "project_id" {
   input = local.discovered_project_id
   triggers_replace = {
@@ -113,15 +107,8 @@ resource "terraform_data" "project_id" {
   }
 }
 
-# Deletes the project on destroy. The destroy provisioner cannot read provider data
-# sources or variables, only 'self', so the API key is kept in the resource.
-# The key is in triggers_replace and not in input, because input is mirrored to the
-# output attribute, which would print the previous key in clear text in the plan.
-# create_before_destroy makes a changed key create the new resource first. Terraform then
-# removes the old (deposed) object without running its destroy provisioner, so a key
-# change does not delete the project. The provisioner runs on terraform destroy, with the
-# latest key. IBMCLOUD_API_KEY is only set for the script when a key is passed, otherwise
-# project.sh uses the IBMCLOUD_API_KEY already exported in the environment.
+# Deletes the project on destroy. The API key is kept in triggers_replace because
+# destroy provisioners can only read 'self'.
 resource "terraform_data" "project_delete" {
   depends_on = [terraform_data.project_id]
   input = {
@@ -140,19 +127,15 @@ resource "terraform_data" "project_delete" {
     when        = destroy
     command     = "${path.module}/scripts/project.sh delete"
     interpreter = ["/bin/bash", "-c"]
-    environment = merge(
-      {
-        region     = self.input.region
-        project_id = self.input.project_id != null ? self.input.project_id : ""
-      },
-      self.triggers_replace.api_key != null ? { IBMCLOUD_API_KEY = self.triggers_replace.api_key } : {}
-    )
+    environment = {
+      region           = self.input.region
+      project_id       = self.input.project_id != null ? self.input.project_id : ""
+      IBMCLOUD_API_KEY = self.triggers_replace.api_key
+    }
   }
 }
 
-# Applies the mutable settings over HTTP (PATCH) whenever they change, without
-# replacing the project. The project is addressed by ID, so a changed name is
-# applied as a rename.
+# Applies changed settings (PATCH) by project ID, without replacing the project.
 resource "terraform_data" "project_update" {
   depends_on = [terraform_data.project_id]
   triggers_replace = {

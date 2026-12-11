@@ -15,8 +15,8 @@
 #   project_patch    update (JSON)
 #
 # The delete action runs from a destroy time provisioner, which cannot read provider
-# data sources, so no iam_token is passed. The token is then obtained from an API key in
-# the environment (IBMCLOUD_API_KEY).
+# data sources, so no iam_token is passed. Terraform passes the API key in IBMCLOUD_API_KEY
+# instead, and the token is obtained from it.
 
 set -o errexit
 set -o nounset
@@ -44,8 +44,8 @@ set_dataplatform_api() {
 
 # Resolve an IAM access token.
 # Uses the token passed in by Terraform (iam_token, "Bearer <token>") when present.
-# Otherwise exchanges an API key from the environment, which is what the destroy time
-# provisioner relies on.
+# Otherwise exchanges the API key that Terraform passes in IBMCLOUD_API_KEY, which is what
+# the destroy time provisioner relies on.
 # Sets the global variable token.
 set_token() {
     if [ -n "${iam_token:-}" ]; then

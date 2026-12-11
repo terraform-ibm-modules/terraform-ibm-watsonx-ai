@@ -29,9 +29,8 @@ variable "region" {
 }
 
 variable "ibmcloud_api_key" {
-  description = "The IBM Cloud API key that the destroy time script uses to delete the project. The key is stored in the Terraform state, and a changed key is stored without deleting the project. If not set, the script reads IBMCLOUD_API_KEY from the environment."
+  description = "The IBM Cloud API key that the destroy time script uses to delete the project. The key is stored in the Terraform state, and a changed key is stored without deleting the project."
   type        = string
-  default     = null
   sensitive   = true
 }
 
